@@ -53,7 +53,7 @@ After the daemon service is installed and running, launch one of:
 coldcat-gui
 ```
 
-The GUI talks to the same daemon as the CLI over `127.0.0.1:47842`; it does not directly edit hosts files, kill processes, or alter sealed state.
+The GUI talks to the same daemon as the CLI over `/run/cold-cat/daemon.sock` on Linux and `127.0.0.1:47842` on Windows; it does not directly edit hosts files, kill processes, or alter sealed state.
 
 ## Windows setup/updater
 
@@ -125,6 +125,10 @@ sudo packaging/linux/install.sh --install
 
 The installer builds release binaries, installs `coldcat`, `coldcat-daemon`, and `coldcat-gui` under `/usr/local/bin`, installs the `coldcat.service` systemd unit, adds Cold Cat to the desktop app menu with a launcher and SVG icon, enables the service, and preserves `/var/lib/cold-cat` plus `/etc/cold-cat`.
 
+Linux authorises every connection using kernel Unix-socket peer credentials before reading commands. Only root and the installing owner can issue commands, including status requests. The installer records the sudo caller's UID (or root when invoked directly) in root-owned mode-0600 `/etc/cold-cat/owner.uid`; use `--owner USER` to choose an owner explicitly. Updates and repairs preserve the existing owner unless `--owner` is supplied. Missing or invalid owner configuration prevents daemon startup.
+
+The socket resides in root-owned mode-0711 `/run/cold-cat`; its mode permits connections, but peer-UID checks reject other users. Linux has no TCP fallback. Update the daemon and CLI/GUI together: old TCP clients cannot communicate with the new daemon. Existing sealed sessions are preserved.
+
 Common Linux maintenance commands:
 
 ```bash
@@ -144,6 +148,10 @@ cargo build --release
 sudo install -m 0755 target/release/coldcat /usr/local/bin/coldcat
 sudo install -m 0755 target/release/coldcat-daemon /usr/local/bin/coldcat-daemon
 sudo install -m 0755 target/release/coldcat-gui /usr/local/bin/coldcat-gui
+sudo install -d -m 0700 /etc/cold-cat
+id -u | sudo tee /etc/cold-cat/owner.uid >/dev/null
+sudo chown root:root /etc/cold-cat/owner.uid
+sudo chmod 0600 /etc/cold-cat/owner.uid
 sudo install -m 0644 packaging/linux/coldcat.service /etc/systemd/system/coldcat.service
 sudo systemctl daemon-reload
 sudo systemctl enable --now coldcat.service

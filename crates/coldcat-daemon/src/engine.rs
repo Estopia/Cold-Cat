@@ -1,5 +1,8 @@
 use std::io::{BufRead, BufReader, Write};
-use std::net::{TcpListener, TcpStream};
+#[cfg(not(target_os = "linux"))]
+use std::net::{TcpListener, TcpStream as ClientStream};
+#[cfg(target_os = "linux")]
+use std::os::unix::net::UnixStream as ClientStream;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -24,10 +27,22 @@ pub fn run_console() -> Result<()> {
 
 pub fn run_with_shutdown(shutdown: Arc<AtomicBool>, can_stop: Arc<AtomicBool>) -> Result<()> {
     let paths = PlatformPaths::detect();
+    #[cfg(target_os = "linux")]
+    let owner_uid = crate::linux_ipc::load_owner(&paths.config_dir.join("owner.uid"))?;
     let enforcer = SystemEnforcer::new(paths.clone());
     enforcer.ensure_layout()?;
     let store = StateStore::open(paths)?;
     let engine = Arc::new(Mutex::new(Engine::load(store, enforcer, can_stop)?));
+
+    #[cfg(target_os = "linux")]
+    let listener = crate::linux_ipc::bind(std::path::Path::new(DEFAULT_DAEMON_ADDR))?;
+    #[cfg(not(target_os = "linux"))]
+    let listener = TcpListener::bind(DEFAULT_DAEMON_ADDR)
+        .with_context(|| format!("binding daemon listener at {DEFAULT_DAEMON_ADDR}"))?;
+    listener
+        .set_nonblocking(true)
+        .context("setting listener nonblocking")?;
+    eprintln!("coldcat-daemon listening on {DEFAULT_DAEMON_ADDR}");
 
     let tick_engine = engine.clone();
     let tick_shutdown = shutdown.clone();
@@ -42,16 +57,14 @@ pub fn run_with_shutdown(shutdown: Arc<AtomicBool>, can_stop: Arc<AtomicBool>) -
         }
     });
 
-    let listener = TcpListener::bind(DEFAULT_DAEMON_ADDR)
-        .with_context(|| format!("binding daemon listener at {DEFAULT_DAEMON_ADDR}"))?;
-    listener
-        .set_nonblocking(true)
-        .context("setting listener nonblocking")?;
-    eprintln!("coldcat-daemon listening on {DEFAULT_DAEMON_ADDR}");
-
     while !shutdown.load(Ordering::SeqCst) {
         match listener.accept() {
             Ok((stream, _)) => {
+                #[cfg(target_os = "linux")]
+                if let Err(err) = coldcat_core::ipc::authorise_peer(&stream, owner_uid) {
+                    eprintln!("coldcat-daemon rejected client: {err}");
+                    continue;
+                }
                 let engine = engine.clone();
                 thread::spawn(move || {
                     if let Err(err) = handle_client(stream, engine) {
@@ -72,7 +85,7 @@ pub fn run_with_shutdown(shutdown: Arc<AtomicBool>, can_stop: Arc<AtomicBool>) -
     Ok(())
 }
 
-fn handle_client(stream: TcpStream, engine: Arc<Mutex<Engine>>) -> Result<()> {
+fn handle_client(stream: ClientStream, engine: Arc<Mutex<Engine>>) -> Result<()> {
     let mut reader = BufReader::new(stream.try_clone().context("cloning client stream")?);
     let mut line = String::new();
     reader.read_line(&mut line).context("reading command")?;

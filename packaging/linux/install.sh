@@ -5,6 +5,7 @@ ACTION="install"
 PREFIX="/usr/local"
 NO_BUILD=0
 NO_START=0
+OWNER=""
 
 usage() {
     cat <<'USAGE'
@@ -17,6 +18,7 @@ Options:
   --prefix PATH   Install binaries under PATH/bin (default: /usr/local)
   --no-build      Use existing target/release binaries instead of running cargo build
   --no-start      Install files but do not enable/start the systemd service
+  --owner USER    Authorised local owner (default: sudo caller, or root)
   -h, --help      Show this help
 
 State under /var/lib/cold-cat and configuration under /etc/cold-cat are preserved
@@ -47,6 +49,14 @@ while [[ $# -gt 0 ]]; do
                 exit 2
             fi
             PREFIX="$1"
+            ;;
+        --owner)
+            shift
+            if [[ $# -eq 0 ]]; then
+                echo "--owner requires a user name or UID" >&2
+                exit 2
+            fi
+            OWNER="$1"
             ;;
         --no-build)
             NO_BUILD=1
@@ -89,7 +99,7 @@ install_state_dirs() {
     install -d -m 0700 /var/lib/cold-cat
     install -d -m 0700 /var/lib/cold-cat/state
     install -d -m 0700 /etc/cold-cat
-    install -d -m 0700 /run/cold-cat
+    install -d -m 0711 /run/cold-cat
 
     chown root:root /var/lib/cold-cat /var/lib/cold-cat/state /etc/cold-cat /run/cold-cat
 
@@ -111,6 +121,27 @@ install_state_dirs() {
             fi
         fi
     done
+}
+
+install_owner() {
+    local owner_file="/etc/cold-cat/owner.uid"
+    if [[ -z "${OWNER}" && -e "${owner_file}" ]]; then
+        if [[ -L "${owner_file}" || ! -f "${owner_file}" ]]; then
+            echo "unsafe owner configuration: ${owner_file}" >&2
+            exit 1
+        fi
+        chown root:root "${owner_file}"
+        chmod 0600 "${owner_file}"
+        return
+    fi
+    local owner_uid
+    owner_uid="$(id -u "${OWNER:-${SUDO_UID:-0}}")"
+    local tmp_owner
+    tmp_owner="$(mktemp /etc/cold-cat/owner.uid.XXXXXX)"
+    printf '%s\n' "${owner_uid}" > "${tmp_owner}"
+    chown root:root "${tmp_owner}"
+    chmod 0600 "${tmp_owner}"
+    mv -T "${tmp_owner}" "${owner_file}"
 }
 
 install_binaries() {
@@ -184,7 +215,7 @@ wait_for_service() {
     done
 
     systemctl status coldcat.service --no-pager --lines=20 >&2 || true
-    echo "coldcat.service started but the daemon did not become reachable on 127.0.0.1:47842" >&2
+    echo "coldcat.service started but the daemon did not become reachable at /run/cold-cat/daemon.sock" >&2
     exit 1
 }
 
@@ -214,6 +245,7 @@ case "${ACTION}" in
     install|update)
         build_release
         install_state_dirs
+        install_owner
         install_binaries
         install_service
         install_desktop_launcher
@@ -223,6 +255,7 @@ case "${ACTION}" in
         ;;
     repair)
         install_state_dirs
+        install_owner
         if [[ -x "${REPO_ROOT}/target/release/coldcat" ]]; then
             install_binaries
         fi

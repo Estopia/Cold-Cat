@@ -1,4 +1,6 @@
 mod engine;
+#[cfg(target_os = "linux")]
+mod linux_ipc;
 
 #[cfg(windows)]
 mod win_service;
