@@ -83,7 +83,7 @@ impl SystemEnforcer {
         restrict_private_path(&self.paths.data_dir, true)?;
         restrict_private_path(&self.paths.state_dir, true)?;
         restrict_private_path(&self.paths.config_dir, true)?;
-        restrict_private_path(&self.paths.runtime_dir, true)?;
+        restrict_runtime_dir(&self.paths.runtime_dir)?;
         Ok(())
     }
 
@@ -91,7 +91,7 @@ impl SystemEnforcer {
         self.ensure_layout()?;
         repair_private_path(&self.paths.state_dir, true)?;
         repair_private_path(&self.paths.config_dir, true)?;
-        repair_private_path(&self.paths.runtime_dir, true)?;
+        restrict_runtime_dir(&self.paths.runtime_dir)?;
         repair_hardened_file(&self.paths.key_file)?;
         repair_hardened_file(&self.paths.state_file)?;
         repair_hardened_file(&self.paths.state_backup_file)?;
@@ -349,7 +349,7 @@ impl StateStore {
         restrict_private_path(&paths.data_dir, true)?;
         restrict_private_path(&paths.state_dir, true)?;
         restrict_private_path(&paths.config_dir, true)?;
-        restrict_private_path(&paths.runtime_dir, true)?;
+        restrict_runtime_dir(&paths.runtime_dir)?;
 
         let key = if paths.key_file.exists() {
             decode_key(&fs::read_to_string(&paths.key_file)?)
@@ -457,6 +457,17 @@ fn repair_private_path(path: &Path, directory: bool) -> Result<()> {
         restrict_private_path(path, directory)?;
     }
     Ok(())
+}
+
+fn restrict_runtime_dir(path: &Path) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o711))
+            .with_context(|| format!("setting runtime directory mode on {}", path.display()))
+    }
+    #[cfg(not(target_os = "linux"))]
+    restrict_private_path(path, true)
 }
 
 fn repair_hardened_file(path: &Path) -> Result<()> {

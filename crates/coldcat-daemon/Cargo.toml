@@ -17,6 +17,9 @@ coldcat-platform = { path = "../coldcat-platform" }
 ctrlc.workspace = true
 serde_json.workspace = true
 
+[dev-dependencies]
+tempfile.workspace = true
+
 [target.'cfg(windows)'.dependencies]
 windows-service.workspace = true
 
